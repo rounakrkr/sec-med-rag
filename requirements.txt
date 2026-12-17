@@ -1,0 +1,4 @@
+
+chromadb
+numpy
+rank-bm25

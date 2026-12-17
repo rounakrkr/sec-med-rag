@@ -1,0 +1,36 @@
+
+[
+  {
+    "chunk_id": "PMID12345_chunk_1",
+    "pmid": "12345",
+    "text": "Regular physical activity can improve blood glucose control in adults with type 2 diabetes.",
+    "embedding": [0.12, 0.34, 0.56, 0.78],
+    "metadata": {
+      "year": 2024,
+      "section": "Abstract",
+      "keywords": ["diabetes", "physical activity", "glucose"]
+    }
+  },
+  {
+    "chunk_id": "PMID12346_chunk_1",
+    "pmid": "12346",
+    "text": "Poor sleep quality is associated with an increased risk of metabolic disorders.",
+    "embedding": [0.21, 0.43, 0.65, 0.87],
+    "metadata": {
+      "year": 2023,
+      "section": "Abstract",
+      "keywords": ["sleep", "metabolism", "health"]
+    }
+  },
+  {
+    "chunk_id": "PMID12347_chunk_1",
+    "pmid": "12347",
+    "text": "A balanced diet and regular exercise may help reduce cardiovascular disease risk.",
+    "embedding": [0.15, 0.35, 0.55, 0.75],
+    "metadata": {
+      "year": 2025,
+      "section": "Abstract",
+      "keywords": ["diet", "exercise", "cardiovascular"]
+    }
+  }
+]
