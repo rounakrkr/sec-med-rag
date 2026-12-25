@@ -1,7 +1,3 @@
-
-chromadb
-numpy
-rank-bm25
 chromadb
 numpy
 rank-bm25

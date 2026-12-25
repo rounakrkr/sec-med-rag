@@ -2,6 +2,7 @@
 import json
 import requests
 import xml.etree.ElementTree as ET
+import re
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -12,13 +13,14 @@ FETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 OUTPUT_FILE = BASE_DIR / "data" / "raw" / "pubmed_data.json"
 
 
-def search_pubmed(query, max_results=5):
+def search_pubmed(query, max_results=100):
 
     params = {
         "db": "pubmed",
         "term": query,
         "retmax": max_results,
-        "retmode": "json"
+        "retmode": "json",
+        "sort": "relevance"
     }
 
     response = requests.get(SEARCH_URL, params=params, timeout=30)
@@ -29,6 +31,34 @@ def search_pubmed(query, max_results=5):
     return data["esearchresult"]["idlist"]
 
 
+
+def extract_year(article):
+    """
+    Extract publication year from available PubMed date fields.
+    """
+
+    # First preference: Publication year
+    year = article.findtext(".//PubDate/Year")
+
+    if year and year.isdigit():
+        return int(year)
+
+    # Second preference: Article publication date
+    year = article.findtext(".//ArticleDate/Year")
+
+    if year and year.isdigit():
+        return int(year)
+
+    # Third preference: MedlineDate
+    medline_date = article.findtext(".//PubDate/MedlineDate")
+
+    if medline_date:
+        match = re.search(r"\b(19|20)\d{2}\b", medline_date)
+
+        if match:
+            return int(match.group())
+
+    return None
 def fetch_papers(paper_ids):
 
     if not paper_ids:
@@ -50,16 +80,23 @@ def fetch_papers(paper_ids):
 
     for article in articles:
 
-        pmid = article.findtext(".//PMID", default="")
+        pmid = article.findtext(
+            ".//MedlineCitation/PMID",
+            default=""
+        )
 
         title_element = article.find(".//ArticleTitle")
         title = "".join(title_element.itertext()) if title_element is not None else ""
 
         abstract_elements = article.findall(".//Abstract/AbstractText")
+
         abstract = " ".join(
             "".join(element.itertext())
             for element in abstract_elements
         )
+
+        if not abstract.strip():
+            continue
 
         authors = []
 
@@ -71,7 +108,8 @@ def fetch_papers(paper_ids):
             if name:
                 authors.append(name)
 
-        year = article.findtext(".//PubDate/Year", default="")
+        year = extract_year(article)
+
         journal = article.findtext(".//Journal/Title", default="")
 
         papers.append({
@@ -99,17 +137,19 @@ def save_papers(papers):
 
 def main():
 
-    query = "diabetes"
+    query = '("Diabetes Mellitus"[MeSH Terms]) AND hasabstract'
 
     print("Searching PubMed...")
 
-    paper_ids = search_pubmed(query, max_results=5)
+    paper_ids = search_pubmed(query, max_results=100)
 
-    print("Paper IDs:", paper_ids)
+    print("Total paper IDs found:", len(paper_ids))
 
     print("Fetching paper details...")
 
     papers = fetch_papers(paper_ids)
+
+    print("Successfully fetched papers:", len(papers))
 
     save_papers(papers)
 

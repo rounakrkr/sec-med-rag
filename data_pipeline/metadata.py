@@ -49,8 +49,14 @@ def add_metadata(chunks):
 
     for chunk in chunks:
 
+        year_value = chunk.get("year")
+
+        if isinstance(year_value, str) and year_value.isdigit():
+            year_value = int(year_value)
+
         metadata = {
-            "year": chunk.get("year", ""),
+            "title": chunk.get("title", ""),
+            "year": year_value,
             "section": "Abstract",
             "keywords": extract_keywords(chunk["text"])
         }
@@ -98,3 +104,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

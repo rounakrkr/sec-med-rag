@@ -1,8 +1,9 @@
 
 import json
+import math
 from pathlib import Path
 
-from data_pipeline.qwen_embedder import embed_text
+from data_pipeline.qwen_embedder import embed_texts
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -12,6 +13,9 @@ INPUT_FILE = BASE_DIR / "data" / "processed" / "metadata_chunks.json"
 OUTPUT_FILE = (
     BASE_DIR / "data" / "processed" / "embedded_chunks.json"
 )
+
+BATCH_SIZE = 16
+EXPECTED_DIMENSIONS = 4096
 
 
 def save_chunks(chunks):
@@ -30,9 +34,31 @@ def save_chunks(chunks):
         )
 
 
+def is_valid_embedding(embedding):
+    """
+    Check embedding dimensions and numeric values.
+    """
+
+    if not isinstance(embedding, list):
+        return False
+
+    if len(embedding) != EXPECTED_DIMENSIONS:
+        return False
+
+    for value in embedding:
+
+        if not isinstance(value, (int, float)):
+            return False
+
+        if not math.isfinite(value):
+            return False
+
+    return True
+
+
 def generate_embeddings(chunks):
     """
-    Generate embeddings for all chunks.
+    Generate embeddings in batches.
     Supports resuming after an interrupted run.
     """
 
@@ -46,66 +72,94 @@ def generate_embeddings(chunks):
 
         for chunk in previous_chunks:
 
-            if chunk.get("embedding"):
+            embedding = chunk.get("embedding")
+
+            if is_valid_embedding(embedding):
                 completed_chunks[chunk["chunk_id"]] = chunk
 
+    # Identify chunks that still need embeddings
+    pending_chunks = [
+        chunk for chunk in chunks
+        if chunk["chunk_id"] not in completed_chunks
+    ]
+
     total_chunks = len(chunks)
+    total_pending = len(pending_chunks)
+
+    total_batches = math.ceil(total_pending / BATCH_SIZE)
 
     print("Total chunks:", total_chunks)
     print("Already completed:", len(completed_chunks))
+    print("Pending chunks:", total_pending)
+    print("Batch size:", BATCH_SIZE)
+    print("API calls required:", total_batches)
 
-    for index, chunk in enumerate(chunks, start=1):
+    # Process pending chunks batch by batch
+    for batch_number in range(total_batches):
 
-        chunk_id = chunk["chunk_id"]
+        start = batch_number * BATCH_SIZE
+        end = start + BATCH_SIZE
 
-        # Skip chunks that already have embeddings
-        if chunk_id in completed_chunks:
-            print(f"Skipping {chunk_id}")
-            continue
+        batch = pending_chunks[start:end]
 
-        print(f"\nGenerating embedding {index}/{total_chunks}")
-        print("Chunk ID:", chunk_id)
+        print(
+            f"\nProcessing batch "
+            f"{batch_number + 1}/{total_batches}"
+        )
+
+        texts = [
+            chunk["text"]
+            for chunk in batch
+        ]
 
         try:
 
-            embedding = embed_text(chunk["text"])
+            embeddings = embed_texts(texts)
 
-            if not isinstance(embedding, list) or not embedding:
-                raise ValueError("Invalid embedding received.")
-
-            if len(embedding) != 4096:
+            if len(embeddings) != len(batch):
                 raise ValueError(
-                    f"Expected 4096 dimensions, got {len(embedding)}"
+                    "Number of returned embeddings does not match batch size."
                 )
 
-            # Keep only Team 1's required fields
-            final_chunk = {
-                "chunk_id": chunk["chunk_id"],
-                "pmid": chunk["pmid"],
-                "text": chunk["text"],
-                "embedding": embedding,
-                "metadata": chunk["metadata"]
-            }
+            for chunk, embedding in zip(batch, embeddings):
 
-            completed_chunks[chunk_id] = final_chunk
+                if not is_valid_embedding(embedding):
+                    raise ValueError(
+                        f"Invalid embedding for {chunk['chunk_id']}"
+                    )
 
-            # Save after every successful API call
+                # Keep only Team 1's required fields
+                final_chunk = {
+                    "chunk_id": chunk["chunk_id"],
+                    "pmid": chunk["pmid"],
+                    "text": chunk["text"],
+                    "embedding": embedding,
+                    "metadata": chunk["metadata"]
+                }
+
+                completed_chunks[chunk["chunk_id"]] = final_chunk
+
+            # Save after every successful batch
             save_chunks(list(completed_chunks.values()))
 
-            print("Embedding dimensions:", len(embedding))
-            print("Saved successfully.")
+            print("Batch embeddings generated:", len(batch))
+            print("Total completed:", len(completed_chunks))
 
         except Exception as error:
 
             save_chunks(list(completed_chunks.values()))
 
-            print("\nError while processing:", chunk_id)
+            print("\nError in batch:", batch_number + 1)
             print("Error:", error)
             print("Completed embeddings have been saved.")
 
             raise
 
-    final_chunks = list(completed_chunks.values())
+    # Arrange final chunks in original input order
+    final_chunks = [
+        completed_chunks[chunk["chunk_id"]]
+        for chunk in chunks
+    ]
 
     save_chunks(final_chunks)
 

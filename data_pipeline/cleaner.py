@@ -53,12 +53,18 @@ def clean_papers(papers):
 
         authors = paper.get("authors", [])
 
+        # Preserve year as an integer
+        year = paper.get("year")
+
+        if isinstance(year, str):
+            year = int(year) if year.isdigit() else None
+
         cleaned_paper = {
             "pmid": pmid,
             "title": title,
             "abstract": abstract,
             "authors": authors,
-            "year": normalize_text(paper.get("year", "")),
+            "year": year,
             "journal": normalize_text(paper.get("journal", ""))
         }
 
@@ -100,3 +106,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
