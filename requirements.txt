@@ -1,4 +1,7 @@
-
 chromadb
 numpy
 rank-bm25
+requests
+biopython
+python-dotenv
+tqdm
