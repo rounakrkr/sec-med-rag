@@ -5,3 +5,5 @@ requests
 biopython
 python-dotenv
 tqdm
+openai
+pydantic
