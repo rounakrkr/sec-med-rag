@@ -5,7 +5,19 @@ from knowledge_graph.graph_store import GraphStore
 
 def _normalize_tokens(text):
     """Return lowercase word tokens, ignoring surrounding punctuation."""
-    return set(re.findall(r"[a-z0-9]+", str(text).lower()))
+    return re.findall(r"[a-z0-9]+", str(text).lower())
+
+
+def _contains_phrase(query_tokens, entity_tokens):
+    """Check for a whole-token phrase, never a substring inside another word."""
+    if not entity_tokens or len(entity_tokens) > len(query_tokens):
+        return False
+
+    width = len(entity_tokens)
+    return any(
+        query_tokens[index:index + width] == entity_tokens
+        for index in range(len(query_tokens) - width + 1)
+    )
 
 
 def retrieve_graph_context(
@@ -31,19 +43,20 @@ def retrieve_graph_context(
         graph_store = GraphStore()
 
     graph = graph_store.graph
-    query_words = _normalize_tokens(query)
-    normalized_query = " ".join(query.lower().split())
+    query_tokens = _normalize_tokens(query)
+    query_words = set(query_tokens)
 
     matched_entities = []
     for entity_id, attributes in graph.nodes(data=True):
         name = str(attributes.get("name", ""))
-        entity_words = _normalize_tokens(name)
+        entity_tokens = _normalize_tokens(name)
+        entity_words = set(entity_tokens)
 
-        if not entity_words:
+        if not entity_tokens:
             continue
 
-        normalized_name = " ".join(name.lower().split())
-        if normalized_name in normalized_query or query_words.intersection(entity_words):
+        # Whole-token phrase matching prevents "risk" matching "brisk".
+        if _contains_phrase(query_tokens, entity_tokens) or query_words.intersection(entity_words):
             matched_entities.append({
                 "entity_id": entity_id,
                 **attributes
