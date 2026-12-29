@@ -1,4 +1,3 @@
-
 import json
 import hashlib
 from pathlib import Path
@@ -8,38 +7,43 @@ from knowledge_graph.graph_store import GraphStore
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-
-INPUT_FILE = (
-    BASE_DIR / "data" / "processed" / "metadata_chunks.json"
-)
+INPUT_FILE = BASE_DIR / "data" / "processed" / "metadata_chunks.json"
 
 
 def make_entity_id(name):
     """Generate a stable ID for a medical concept."""
-
-    normalized = name.lower().strip()
-
-    digest = hashlib.sha256(
-        normalized.encode("utf-8")
-    ).hexdigest()[:16]
-
+    normalized = str(name).lower().strip()
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
     return f"MED_{digest}"
 
 
 def build_knowledge_graph(chunks, graph_store):
     """
-    Build an initial concept co-occurrence graph
-    from the existing metadata pipeline.
-    """
+    Rebuild an initial concept co-occurrence graph from metadata keywords.
 
-    processed_entities = set()
-    processed_relationships = set()
+    The graph is rebuilt from the supplied chunks on every call, so repeated
+    runs do not accumulate duplicate edges. Evidence from every chunk is
+    retained on each entity and relationship.
+    """
+    if not isinstance(chunks, list):
+        raise TypeError("chunks must be a list.")
+
+    # Rebuild rather than append to an old graph. This makes the operation
+    # repeatable and avoids duplicate relationships on subsequent runs.
+    graph_store.graph.clear()
+
+    entities = {}
+    relationships = {}
 
     for chunk in chunks:
+        if not isinstance(chunk, dict):
+            continue
 
-        metadata = chunk.get("metadata", {})
+        metadata = chunk.get("metadata") or {}
+        if not isinstance(metadata, dict):
+            continue
+
         keywords = metadata.get("keywords", [])
-
         if not isinstance(keywords, list):
             continue
 
@@ -53,61 +57,52 @@ def build_knowledge_graph(chunks, graph_store):
         pmid = str(chunk.get("pmid", ""))
 
         entity_ids = []
-
         for keyword in keywords:
-
             entity_id = make_entity_id(keyword)
             entity_ids.append(entity_id)
 
-            if entity_id not in processed_entities:
+            entity = entities.setdefault(entity_id, {
+                "name": keyword,
+                "entity_type": "medical_concept",
+                "source_pmids": [],
+                "source_chunk_ids": []
+            })
 
-                graph_store.add_entity(
-                    entity_id,
-                    keyword,
-                    "medical_concept",
-                    source_pmids=[],
-                    source_chunk_ids=[]
-                )
+            if pmid and pmid not in entity["source_pmids"]:
+                entity["source_pmids"].append(pmid)
+            if chunk_id and chunk_id not in entity["source_chunk_ids"]:
+                entity["source_chunk_ids"].append(chunk_id)
 
-                processed_entities.add(entity_id)
-
-            attributes = graph_store.graph.nodes[entity_id]
-
-            if pmid and pmid not in attributes["source_pmids"]:
-                attributes["source_pmids"].append(pmid)
-
-            if chunk_id and chunk_id not in attributes["source_chunk_ids"]:
-                attributes["source_chunk_ids"].append(chunk_id)
-
-        # Co-occurrence relationships, not causal relationships
+        # Co-occurrence means two keywords appeared in the same chunk.
+        # It does not imply a causal or clinical relationship.
         for source, target in combinations(sorted(set(entity_ids)), 2):
+            relationship = relationships.setdefault((source, target), {
+                "source_pmids": [],
+                "source_chunk_ids": []
+            })
+            if pmid and pmid not in relationship["source_pmids"]:
+                relationship["source_pmids"].append(pmid)
+            if chunk_id and chunk_id not in relationship["source_chunk_ids"]:
+                relationship["source_chunk_ids"].append(chunk_id)
 
-            relationship_key = (source, target)
+    for entity_id, attributes in entities.items():
+        graph_store.add_entity(entity_id, **attributes)
 
-            if relationship_key in processed_relationships:
-                continue
-
-            graph_store.add_relationship(
-                source,
-                target,
-                "co_occurs_with",
-                source_pmid=pmid,
-                source_chunk_id=chunk_id
-            )
-
-            processed_relationships.add(relationship_key)
+    for (source, target), attributes in relationships.items():
+        graph_store.add_relationship(
+            source,
+            target,
+            "co_occurs_with",
+            **attributes
+        )
 
     graph_store.save()
-
     return graph_store.get_stats()
 
 
 def main():
-
     if not INPUT_FILE.exists():
-        raise FileNotFoundError(
-            f"Input file not found: {INPUT_FILE}"
-        )
+        raise FileNotFoundError(f"Input file not found: {INPUT_FILE}")
 
     with INPUT_FILE.open("r", encoding="utf-8") as file:
         chunks = json.load(file)
@@ -116,11 +111,7 @@ def main():
         raise ValueError("Expected a list of chunks.")
 
     graph_store = GraphStore()
-
-    stats = build_knowledge_graph(
-        chunks,
-        graph_store
-    )
+    stats = build_knowledge_graph(chunks, graph_store)
 
     print("Knowledge Graph construction completed.")
     print("Entities:", stats["total_entities"])
