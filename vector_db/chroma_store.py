@@ -1,19 +1,34 @@
 
+import os
 import chromadb
 from pathlib import Path
+from dotenv import load_dotenv
 
 # Project root directory
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Persistent database location
-DB_PATH = BASE_DIR / "chroma_data"
+# Load environment variables
+load_dotenv(BASE_DIR / ".env", encoding="utf-8-sig")
 
-# Create a persistent ChromaDB client
+# Read ChromaDB persistence directory from .env
+chroma_dir = os.getenv("CHROMA_PERSIST_DIR", "").strip()
+
+if chroma_dir:
+    DB_PATH = Path(chroma_dir).expanduser()
+    if not DB_PATH.is_absolute():
+        DB_PATH = BASE_DIR / DB_PATH
+else:
+    DB_PATH = BASE_DIR / "chroma_data"
+
+# Create database directory
+DB_PATH.mkdir(parents=True, exist_ok=True)
+
+# Create persistent ChromaDB client
 client = chromadb.PersistentClient(
     path=str(DB_PATH)
 )
 
-# Create or connect to our medical research collection
+# Create or connect to medical research collection
 collection = client.get_or_create_collection(
     name="medical_research",
     metadata={
@@ -21,6 +36,7 @@ collection = client.get_or_create_collection(
         "hnsw:space": "cosine"
     }
 )
+
 
 def get_collection():
     """

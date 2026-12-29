@@ -13,3 +13,7 @@ Thumbs.db
 # Ignore generated embedding output
 /data/processed/embedded_chunks.json
 
+# ChromaDB local storage
+chroma_data/
+chroma_store/
+
