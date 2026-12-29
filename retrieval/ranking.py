@@ -1,4 +1,6 @@
 
+import math
+
 def rank_results(retrieved_chunks, top_k=5):
     """
     Rank retrieved medical research chunks using

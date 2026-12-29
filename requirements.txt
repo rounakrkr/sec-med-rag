@@ -7,3 +7,4 @@ python-dotenv
 tqdm
 openai
 pydantic
+networkx>=3.2,<4
