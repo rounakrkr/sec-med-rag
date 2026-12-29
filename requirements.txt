@@ -8,3 +8,6 @@ tqdm
 openai
 pydantic
 networkx>=3.2,<4
+fastapi
+uvicorn
+httpx
