@@ -93,12 +93,18 @@ def embed_texts(texts):
             f"API request: Attempt {attempt}/{MAX_RETRIES}"
         )
 
-        response = requests.post(
-            url,
-            headers=headers,
-            json=payload,
-            timeout=120
-        )
+        try:
+            response = requests.post(
+                url,
+                headers=headers,
+                json=payload,
+                timeout=120
+            )
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == MAX_RETRIES:
+                raise
+            time.sleep(min(2 ** (attempt - 1), 30))
+            continue
 
         if response.status_code in RETRYABLE_STATUS_CODES:
 

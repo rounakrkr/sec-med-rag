@@ -4,6 +4,7 @@ import requests
 import xml.etree.ElementTree as ET
 import re
 
+from datetime import date
 from pathlib import Path
 
 
@@ -20,7 +21,7 @@ FETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 OUTPUT_FILE = BASE_DIR / "data" / "raw" / "pubmed_data.json"
 
 MIN_YEAR = 2018
-MAX_YEAR = 2026
+MAX_YEAR = date.today().year
 
 MIN_WORDS = 40
 
@@ -253,8 +254,8 @@ def main():
     query = (
         '("Diabetes Mellitus"[MeSH Terms]) '
         'AND hasabstract '
-        'AND ("2018"[Date - Publication] : '
-        '"2026"[Date - Publication])'
+        f'AND ("{MIN_YEAR}"[Date - Publication] : '
+        f'"{MAX_YEAR}"[Date - Publication])'
     )
 
     print("Searching PubMed...")
