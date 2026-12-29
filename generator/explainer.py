@@ -293,9 +293,9 @@ def generate_explained_response(
     with keys: doc_id, title, text, score (and optional retrieval_sources).
     """
     kg_triples = kg_triples or []
-    client, model = _get_llm_client()
 
     if not chunks and not kg_triples:
+        configured_model = (os.getenv("LLM_MODEL") or "").strip() or DEFAULT_LLM_MODEL
         return ExplainedResponse(
             query=query,
             supported=False,
@@ -310,9 +310,11 @@ def generate_explained_response(
                 exact_quote_match_rate=1.0,
                 retrieval_mode=retrieval_mode,
                 structured_output_mode="none",
-                model=model,
+                model=configured_model,
             ),
         )
+
+    client, model = _get_llm_client()
 
     system_prompt = (
         "You are a strict, evidence-grounded medical research assistant.\n"
