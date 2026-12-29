@@ -1,5 +1,11 @@
+import re
 
 from knowledge_graph.graph_store import GraphStore
+
+
+def _normalize_tokens(text):
+    """Return lowercase word tokens, ignoring surrounding punctuation."""
+    return set(re.findall(r"[a-z0-9]+", str(text).lower()))
 
 
 def retrieve_graph_context(
@@ -9,10 +15,9 @@ def retrieve_graph_context(
     max_relationships=10
 ):
     """
-    Retrieve relevant medical entities and their
-    relationships from the Knowledge Graph.
+    Retrieve entities matching query words and their connected relationships.
+    This is lexical matching, not semantic entity linking.
     """
-
     if not isinstance(query, str) or not query.strip():
         raise ValueError("Query cannot be empty.")
 
@@ -26,77 +31,47 @@ def retrieve_graph_context(
         graph_store = GraphStore()
 
     graph = graph_store.graph
-
-    query_words = set(query.lower().split())
+    query_words = _normalize_tokens(query)
+    normalized_query = " ".join(query.lower().split())
 
     matched_entities = []
-
-    # Find entities matching the query
     for entity_id, attributes in graph.nodes(data=True):
-
-        name = attributes.get("name", "")
-        entity_words = set(str(name).lower().split())
+        name = str(attributes.get("name", ""))
+        entity_words = _normalize_tokens(name)
 
         if not entity_words:
             continue
 
-        # Exact phrase or word overlap
-        if (
-            str(name).lower() in query.lower()
-            or query_words.intersection(entity_words)
-        ):
+        normalized_name = " ".join(name.lower().split())
+        if normalized_name in normalized_query or query_words.intersection(entity_words):
             matched_entities.append({
                 "entity_id": entity_id,
                 **attributes
             })
 
-    # Limit matched entities
     matched_entities = matched_entities[:max_entities]
 
     relationships = []
     related_entities = {}
-
     seen_relationships = set()
 
-    # Retrieve connected entities and relationships
     for entity in matched_entities:
+        connected = graph_store.get_relationships(entity["entity_id"])
 
-        entity_id = entity["entity_id"]
-
-        connected_relationships = graph_store.get_relationships(
-            entity_id
-        )
-
-        for relationship in connected_relationships:
-
+        for relationship in connected:
             source = relationship["source"]
             target = relationship["target"]
             relation = relationship.get("relation", "")
-
-            relationship_key = (
-                source,
-                target,
-                relation
-            )
+            relationship_key = (source, target, relation)
 
             if relationship_key in seen_relationships:
                 continue
 
             seen_relationships.add(relationship_key)
-
             relationships.append(relationship)
 
-            # Get connected entity information
-            connected_id = (
-                target
-                if relationship["direction"] == "outgoing"
-                else source
-            )
-
-            connected_entity = graph_store.get_entity(
-                connected_id
-            )
-
+            connected_id = target if relationship["direction"] == "outgoing" else source
+            connected_entity = graph_store.get_entity(connected_id)
             if connected_entity:
                 related_entities[connected_id] = connected_entity
 
