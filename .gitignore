@@ -24,3 +24,4 @@ chroma_store/
 data/raw/
 data/processed/
 data/knowledge_graph.json
+chroma_sample/

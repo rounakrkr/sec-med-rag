@@ -16,9 +16,8 @@ if str(ROOT_DIR) not in sys.path:
 
 load_dotenv(ROOT_DIR / ".env", encoding="utf-8-sig")
 
-from keyword_search.bm25_search import bm25_search
 from vector_db.chroma_store import get_collection
-from vector_db.similarity_search import semantic_search
+from retrieval.hybrid_search import hybrid_search
 
 
 DEFAULT_LLM_BASE_URL = "https://api.groq.com/openai/v1"
@@ -133,56 +132,12 @@ def retrieve_chunks(
     Runs BM25 keyword search and (when Qwen3 embedding env vars are set)
     ChromaDB cosine semantic search, fused via Reciprocal Rank Fusion (RRF).
     """
-    candidate_k = max(top_k * 2, top_k)
-    fused: dict[str, dict[str, Any]] = {}
-
-    def _upsert(item: dict[str, Any], rank: int, source: str) -> None:
-        cid = str(item["chunk_id"])
-        meta = item.get("metadata") or {}
-        doc_id, title = _extract_doc_fields(cid, meta)
-
-        if cid not in fused:
-            fused[cid] = {
-                "chunk_id": cid,
-                "doc_id": doc_id,
-                "title": title,
-                "text": item["text"],
-                "metadata": meta,
-                "bm25_score": None,
-                "cosine_similarity": None,
-                "rrf_score": 0.0,
-                "retrieval_sources": [],
-            }
-
-        entry = fused[cid]
-        entry["rrf_score"] += 1.0 / (rrf_k + rank)
-        if source not in entry["retrieval_sources"]:
-            entry["retrieval_sources"].append(source)
-
-        if source == "keyword" and item.get("bm25_score") is not None:
-            entry["bm25_score"] = round(float(item["bm25_score"]), 4)
-        elif source == "semantic" and item.get("distance") is not None:
-            # chroma_store uses hnsw:space = "cosine", so similarity = 1 - distance
-            entry["cosine_similarity"] = round(
-                max(0.0, 1.0 - float(item["distance"])), 4
-            )
-
-    # 1. BM25 keyword retrieval (no embedding API required)
-    for rank, item in enumerate(bm25_search(query, top_k=candidate_k), start=1):
-        _upsert(item, rank, "keyword")
-
-    # 2. Semantic retrieval via Qwen3 embeddings (runs when BASE_URL/API_KEY/MODEL exist)
-    semantic_used = False
+    query_embedding = None
     if os.getenv("BASE_URL") and os.getenv("API_KEY") and os.getenv("MODEL"):
         try:
-            from data_pipeline.qwen_embedder import embed_text
+            from data_pipeline.qwen_embedder import embed_query
 
-            query_embedding = embed_text(query)
-            for rank, item in enumerate(
-                semantic_search(query_embedding, top_k=candidate_k), start=1
-            ):
-                _upsert(item, rank, "semantic")
-            semantic_used = True
+            query_embedding = embed_query(query)
         except Exception as exc:
             print(f"[WARN] Semantic search skipped ({exc}). Falling back to BM25-only.")
     else:
@@ -190,16 +145,37 @@ def retrieve_chunks(
             "[INFO] BASE_URL / API_KEY / MODEL not set in .env; running BM25-only retrieval."
         )
 
-    retrieval_mode = "hybrid" if semantic_used else "bm25_only"
-    ranked = sorted(fused.values(), key=lambda x: x["rrf_score"], reverse=True)[:top_k]
+    try:
+        results = hybrid_search(query, query_embedding, top_k=top_k, rrf_k=rrf_k)
+    except Exception as exc:
+        if query_embedding is None:
+            raise
+        print(f"[WARN] Semantic search failed ({exc}). Falling back to BM25-only.")
+        query_embedding = None
+        results = hybrid_search(query, None, top_k=top_k, rrf_k=rrf_k)
 
-    for entry in ranked:
-        score_val = (
-            entry["rrf_score"]
-            if retrieval_mode == "hybrid"
-            else (entry["bm25_score"] if entry["bm25_score"] is not None else 0.0)
-        )
-        entry["score"] = round(float(score_val), 4)
+    retrieval_mode = "bm25_only" if query_embedding is None else "hybrid"
+
+    ranked: list[dict[str, Any]] = []
+    for item in results:
+        cid = str(item["chunk_id"])
+        meta = item.get("metadata") or {}
+        doc_id, title = _extract_doc_fields(cid, meta)
+        bm25_score = item.get("bm25_score")
+        distance = item.get("distance")
+        score = item["rrf_score"] if retrieval_mode == "hybrid" else (bm25_score or 0.0)
+        ranked.append({
+            "chunk_id": cid,
+            "doc_id": doc_id,
+            "title": title,
+            "text": item["text"],
+            "metadata": meta,
+            "bm25_score": None if bm25_score is None else round(float(bm25_score), 4),
+            "cosine_similarity": None if distance is None else round(max(0.0, 1.0 - float(distance)), 4),
+            "rrf_score": item["rrf_score"],
+            "retrieval_sources": item["retrieval_sources"],
+            "score": round(float(score), 4),
+        })
 
     return ranked, retrieval_mode
 

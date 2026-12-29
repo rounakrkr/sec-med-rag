@@ -30,7 +30,10 @@ def hybrid_search(
         if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
             raise ValueError(f"{name} must be a positive integer.")
 
-    semantic_results = semantic_search(query_embedding, top_k=semantic_top_k)
+    semantic_results = (
+        [] if query_embedding is None
+        else semantic_search(query_embedding, top_k=semantic_top_k)
+    )
     keyword_results = bm25_search(query, top_k=keyword_top_k)
 
     fused_results = {}

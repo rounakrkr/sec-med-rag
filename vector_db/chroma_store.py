@@ -18,7 +18,8 @@ if chroma_dir:
     if not DB_PATH.is_absolute():
         DB_PATH = BASE_DIR / DB_PATH
 else:
-    DB_PATH = BASE_DIR / "chroma_data"
+    has_real_data = (BASE_DIR / "data" / "processed" / "embedded_chunks.json").exists()
+    DB_PATH = BASE_DIR / ("chroma_data" if has_real_data else "chroma_sample")
 
 # Create database directory
 DB_PATH.mkdir(parents=True, exist_ok=True)

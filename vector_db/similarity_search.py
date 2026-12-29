@@ -11,7 +11,7 @@ def semantic_search(query_embedding, top_k=5):
     using the same embedding model as the stored documents.
     """
 
-    if not query_embedding:
+    if query_embedding is None or len(query_embedding) == 0:
         raise ValueError("Query embedding cannot be empty.")
 
     if top_k <= 0:

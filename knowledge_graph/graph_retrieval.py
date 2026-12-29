@@ -102,3 +102,20 @@ def retrieve_graph_context(
         "total_entities": len(matched_entities),
         "total_relationships": len(relationships)
     }
+
+
+def retrieve_triples(query, graph_store=None):
+    """Return graph matches as [subject, predicate, object] triples."""
+    context = retrieve_graph_context(query, graph_store=graph_store)
+    names = {
+        entity["entity_id"]: entity.get("name", entity["entity_id"])
+        for entity in context["matched_entities"] + context["related_entities"]
+    }
+    return [
+        [
+            names.get(edge["source"], edge["source"]),
+            edge.get("relation", "related_to"),
+            names.get(edge["target"], edge["target"]),
+        ]
+        for edge in context["relationships"]
+    ]

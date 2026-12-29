@@ -12,6 +12,7 @@ from generator.explainer import (
     generate_explained_response,
     retrieve_chunks,
 )
+from knowledge_graph.graph_retrieval import retrieve_triples
 
 logger = logging.getLogger(__name__)
 
@@ -142,12 +143,15 @@ def health() -> HealthResponse:
 @app.post("/explain", response_model=ExplainedResponse)
 def explain(payload: ExplainRequest) -> ExplainedResponse:
     try:
+        kg_triples = payload.kg_triples
         if payload.chunks is None:
             chunks, active_mode = retrieve_chunks(
                 payload.query,
                 top_k=payload.top_k,
                 rrf_k=payload.rrf_k,
             )
+            if chunks and kg_triples is None:
+                kg_triples = retrieve_triples(payload.query)
         else:
             chunks = [chunk.model_dump() for chunk in payload.chunks]
             active_mode = payload.retrieval_mode or "custom"
@@ -155,7 +159,7 @@ def explain(payload: ExplainRequest) -> ExplainedResponse:
         return generate_explained_response(
             query=payload.query,
             chunks=chunks,
-            kg_triples=payload.kg_triples,
+            kg_triples=kg_triples,
             retrieval_mode=active_mode,
         )
     except (RuntimeError, ValueError) as exc:
