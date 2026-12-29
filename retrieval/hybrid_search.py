@@ -1,4 +1,3 @@
-
 from vector_db.similarity_search import semantic_search
 from keyword_search.bm25_search import bm25_search
 
@@ -11,52 +10,43 @@ def hybrid_search(
     keyword_top_k=None,
     rrf_k=60
 ):
-    """
-    Combine semantic and keyword search using
-    Reciprocal Rank Fusion (RRF).
-    """
-
-    # Input validation
+    """Combine semantic and BM25 results using Reciprocal Rank Fusion."""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("Query cannot be empty.")
 
-    if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k <= 0:
-        raise ValueError("top_k must be a positive integer.")
-
-    if not isinstance(rrf_k, int) or rrf_k <= 0:
-        raise ValueError("rrf_k must be a positive integer.")
+    for name, value in (("top_k", top_k), ("rrf_k", rrf_k)):
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer.")
 
     if semantic_top_k is None:
         semantic_top_k = top_k * 2
-
     if keyword_top_k is None:
         keyword_top_k = top_k * 2
 
-    # Run both retrieval methods
-    semantic_results = semantic_search(
-        query_embedding,
-        top_k=semantic_top_k
-    )
+    for name, value in (
+        ("semantic_top_k", semantic_top_k),
+        ("keyword_top_k", keyword_top_k)
+    ):
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer.")
 
-    keyword_results = bm25_search(
-        query,
-        top_k=keyword_top_k
-    )
+    semantic_results = semantic_search(query_embedding, top_k=semantic_top_k)
+    keyword_results = bm25_search(query, top_k=keyword_top_k)
 
-    # Store combined results
     fused_results = {}
-
     retrieval_lists = [
-        ("semantic", semantic_results),
-        ("keyword", keyword_results)
+        ("semantic", semantic_results or []),
+        ("keyword", keyword_results or [])
     ]
 
-    # Apply Reciprocal Rank Fusion
     for source, results in retrieval_lists:
-
         for rank, result in enumerate(results, start=1):
+            if not isinstance(result, dict):
+                continue
 
-            chunk_id = result["chunk_id"]
+            chunk_id = result.get("chunk_id")
+            if not chunk_id:
+                continue
 
             if chunk_id not in fused_results:
                 fused_results[chunk_id] = {
@@ -66,38 +56,26 @@ def hybrid_search(
                 }
 
             entry = fused_results[chunk_id]
-
-            # Add reciprocal rank score
             entry["rrf_score"] += 1 / (rrf_k + rank)
 
-            # Preserve individual retrieval information
             if source not in entry["retrieval_sources"]:
                 entry["retrieval_sources"].append(source)
 
             if source == "semantic":
                 entry["distance"] = result.get("distance")
-
-            elif source == "keyword":
+            else:
                 entry["bm25_score"] = result.get("bm25_score")
 
-    # Sort by combined RRF score
     ranked_results = sorted(
         fused_results.values(),
         key=lambda item: item["rrf_score"],
         reverse=True
     )
 
-    # Prepare final output
     final_results = []
-
     for result in ranked_results[:top_k]:
-
-        result["retrieval_source"] = (
-            "hybrid"
-            if len(result["retrieval_sources"]) > 1
-            else result["retrieval_sources"][0]
-        )
-
+        sources = result["retrieval_sources"]
+        result["retrieval_source"] = "hybrid" if len(sources) > 1 else sources[0]
         final_results.append(result)
 
     return final_results
