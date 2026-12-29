@@ -1,12 +1,18 @@
 
 import os
+import time
 import requests
+
 from pathlib import Path
 from dotenv import load_dotenv
 
 
-# Load environment variables from project root .env
+# --------------------------------------------------
+# 1. API CONFIGURATION
+# --------------------------------------------------
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+
 load_dotenv(BASE_DIR / ".env")
 
 BASE_URL = os.getenv("BASE_URL")
@@ -14,13 +20,35 @@ API_KEY = os.getenv("API_KEY")
 MODEL = os.getenv("MODEL")
 
 
+# --------------------------------------------------
+# 2. RETRY CONFIGURATION
+# --------------------------------------------------
+
+MAX_RETRIES = 5
+
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+# --------------------------------------------------
+# 3. QUERY INSTRUCTION
+# --------------------------------------------------
+
+QUERY_INSTRUCTION = (
+    "Given a medical research question, retrieve relevant "
+    "medical literature passages that answer the question"
+)
+
+
+# --------------------------------------------------
+# 4. GET API CONFIGURATION
+# --------------------------------------------------
+
 def get_api_configuration():
-    """
-    Validate and return API configuration.
-    """
 
     if not BASE_URL or not API_KEY or not MODEL:
-        raise ValueError("Missing API configuration in .env file.")
+        raise ValueError(
+            "Missing API configuration in .env file."
+        )
 
     url = f"{BASE_URL.rstrip('/')}/embeddings"
 
@@ -32,17 +60,23 @@ def get_api_configuration():
     return url, headers
 
 
+# --------------------------------------------------
+# 5. BATCH DOCUMENT EMBEDDINGS WITH RETRY
+# --------------------------------------------------
+
 def embed_texts(texts):
-    """
-    Generate embeddings for multiple texts in one API call.
-    """
 
     if not isinstance(texts, list) or not texts:
-        raise ValueError("Input must be a non-empty list of texts.")
+        raise ValueError(
+            "Input must be a non-empty list of texts."
+        )
 
     for text in texts:
+
         if not isinstance(text, str) or not text.strip():
-            raise ValueError("All input texts must be non-empty strings.")
+            raise ValueError(
+                "All input texts must be non-empty strings."
+            )
 
     url, headers = get_api_configuration()
 
@@ -51,20 +85,52 @@ def embed_texts(texts):
         "input": texts
     }
 
-    response = requests.post(
-        url,
-        headers=headers,
-        json=payload,
-        timeout=120
-    )
+    response = None
 
-    response.raise_for_status()
+    for attempt in range(1, MAX_RETRIES + 1):
+
+        print(
+            f"API request: Attempt {attempt}/{MAX_RETRIES}"
+        )
+
+        response = requests.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=120
+        )
+
+        if response.status_code in RETRYABLE_STATUS_CODES:
+
+            if attempt == MAX_RETRIES:
+                response.raise_for_status()
+
+            retry_after = response.headers.get("Retry-After")
+
+            try:
+                delay = float(retry_after)
+            except (TypeError, ValueError):
+                delay = min(2 ** (attempt - 1), 30)
+
+            print(
+                f"API error {response.status_code}. "
+                f"Retrying after {delay} seconds..."
+            )
+
+            time.sleep(delay)
+            continue
+
+        response.raise_for_status()
+        break
 
     result = response.json()
+
     data = result["data"]
 
-    # Sort embeddings according to their original input index
-    data = sorted(data, key=lambda item: item["index"])
+    data = sorted(
+        data,
+        key=lambda item: item["index"]
+    )
 
     embeddings = [
         item["embedding"]
@@ -72,20 +138,48 @@ def embed_texts(texts):
     ]
 
     if len(embeddings) != len(texts):
-        raise ValueError("API returned an unexpected number of embeddings.")
+        raise ValueError(
+            "API returned an unexpected number of embeddings."
+        )
 
     return embeddings
 
 
+# --------------------------------------------------
+# 6. SINGLE DOCUMENT EMBEDDING
+# --------------------------------------------------
+
 def embed_text(text):
-    """
-    Generate embedding for a single text.
-    """
 
     embeddings = embed_texts([text])
 
     return embeddings[0]
 
+
+# --------------------------------------------------
+# 7. QUERY EMBEDDING
+# --------------------------------------------------
+
+def embed_query(query):
+
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError(
+            "Query must be a non-empty string."
+        )
+
+    instructed_query = (
+        f"Instruct: {QUERY_INSTRUCTION}\n"
+        f"Query: {query.strip()}"
+    )
+
+    embeddings = embed_texts([instructed_query])
+
+    return embeddings[0]
+
+
+# --------------------------------------------------
+# 8. TESTING
+# --------------------------------------------------
 
 def main():
 
@@ -98,10 +192,19 @@ def main():
 
     embeddings = embed_texts(sample_texts)
 
-    print("\nEmbeddings generated successfully!")
+    print("\nDocument embeddings generated successfully!")
     print("Total embeddings:", len(embeddings))
     print("Vector dimensions:", len(embeddings[0]))
     print("First 5 values:", embeddings[0][:5])
+
+    print("\nTesting Query Embedding...")
+
+    query = "What are the treatments for diabetes?"
+
+    query_embedding = embed_query(query)
+
+    print("Query embedding generated successfully!")
+    print("Query vector dimensions:", len(query_embedding))
 
 
 if __name__ == "__main__":

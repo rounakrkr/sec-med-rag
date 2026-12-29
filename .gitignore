@@ -17,3 +17,8 @@ Thumbs.db
 chroma_data/
 chroma_store/
 
+# Virtualenvs, editor settings and generated pipeline data
+.venv-*/
+.vscode/
+data/raw/
+data/processed/
