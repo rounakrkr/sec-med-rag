@@ -3,7 +3,7 @@ import json
 import math
 from numbers import Real
 
-from vector_db.chroma_store import get_collection
+from vector_db.chroma_store import bump_collection_version, get_collection
 
 
 def normalize_metadata(metadata):
@@ -29,7 +29,7 @@ def normalize_metadata(metadata):
     return normalized
 
 
-def ingest_chunks(chunks):
+def ingest_chunks(chunks, persist_dir=None):
     """
     Store medical research chunks and their embeddings in ChromaDB.
 
@@ -111,7 +111,7 @@ def ingest_chunks(chunks):
         raise ValueError("Duplicate chunk IDs found in this batch.")
 
     # Store or update records in ChromaDB
-    collection = get_collection()
+    collection = get_collection(persist_dir=persist_dir)
 
     collection.upsert(
         ids=ids,
@@ -119,6 +119,7 @@ def ingest_chunks(chunks):
         documents=documents,
         metadatas=metadatas
     )
+    bump_collection_version()
 
     print(f"Successfully stored {len(ids)} chunks.")
 

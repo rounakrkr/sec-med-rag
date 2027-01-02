@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import gc
 import json
+import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -17,6 +21,9 @@ from generator.explainer import (  # noqa: E402
     generate_explained_response,
     retrieve_chunks,
 )
+from keyword_search.bm25_search import clear_bm25_cache  # noqa: E402
+from vector_db.chroma_store import reset_client, reset_collection  # noqa: E402
+from vector_db.ingestion import ingest_chunks  # noqa: E402
 
 SAMPLE_CHUNKS_PATH = ROOT / "data" / "sample_chunks.json"
 
@@ -30,7 +37,39 @@ OVERCLAIM_PATTERN = re.compile(
 )
 
 
-def _load_normalized_chunk(pmid: str, score: float = 0.9, source: str = "eval_fixture") -> dict[str, Any]:
+@contextlib.contextmanager
+def _isolated_sample_db():
+    """
+    Create a temporary ChromaDB populated strictly with data/sample_chunks.json
+    so evaluation cases remain reproducible regardless of the local workspace DB.
+    """
+    previous_persist_dir = os.environ.get("CHROMA_PERSIST_DIR")
+    with tempfile.TemporaryDirectory(
+        prefix="sec_med_rag_eval_",
+        ignore_cleanup_errors=True,
+    ) as tmp_dir:
+        os.environ["CHROMA_PERSIST_DIR"] = tmp_dir
+        reset_client()
+        clear_bm25_cache()
+        try:
+            with SAMPLE_CHUNKS_PATH.open("r", encoding="utf-8") as fh:
+                sample_records = json.load(fh)
+            reset_collection(persist_dir=Path(tmp_dir))
+            ingest_chunks(sample_records, persist_dir=Path(tmp_dir))
+            yield Path(tmp_dir)
+        finally:
+            if previous_persist_dir is None:
+                os.environ.pop("CHROMA_PERSIST_DIR", None)
+            else:
+                os.environ["CHROMA_PERSIST_DIR"] = previous_persist_dir
+            reset_client()
+            clear_bm25_cache()
+            gc.collect()
+
+
+def _load_normalized_chunk(
+    pmid: str, score: float = 0.9, source: str = "eval_fixture"
+) -> dict[str, Any]:
     with SAMPLE_CHUNKS_PATH.open("r", encoding="utf-8") as fh:
         records = json.load(fh)
 
@@ -81,7 +120,9 @@ def _evaluate_checks(
         missing_docs = sorted(expected_docs - set(cited_ids))
         checks["expected_docs_cited"] = len(missing_docs) == 0
         if missing_docs:
-            notes.append(f"missing_cited_docs={missing_docs} (cited={cited_ids}, retrieved={retrieved_ids})")
+            notes.append(
+                f"missing_cited_docs={missing_docs} (cited={cited_ids}, retrieved={retrieved_ids})"
+            )
 
         checks["has_inline_citations"] = v.has_inline_citations is True
         checks["has_evidence_sentences"] = len(resp.evidence_sentences) > 0
@@ -164,7 +205,7 @@ def build_cases() -> list[dict[str, Any]]:
     ]
 
 
-def run_suite(top_k: int = 5, delay: float = 1.0) -> dict[str, Any]:
+def _run_cases(top_k: int = 5, delay: float = 1.0) -> dict[str, Any]:
     cases = build_cases()
     results: list[dict[str, Any]] = []
 
@@ -181,7 +222,9 @@ def run_suite(top_k: int = 5, delay: float = 1.0) -> dict[str, Any]:
                 retrieval_mode = case["retrieval_mode"]
                 kg_triples = case.get("kg_triples")
 
-            retrieved_ids = sorted({str(c.get("doc_id", "")) for c in chunks if c.get("doc_id")})
+            retrieved_ids = sorted(
+                {str(c.get("doc_id", "")) for c in chunks if c.get("doc_id")}
+            )
             resp = generate_explained_response(
                 query=case["query"],
                 chunks=chunks,
@@ -247,14 +290,39 @@ def run_suite(top_k: int = 5, delay: float = 1.0) -> dict[str, Any]:
     return summary
 
 
+def run_suite(
+    top_k: int = 5,
+    delay: float = 1.0,
+    isolated: bool = True,
+) -> dict[str, Any]:
+    """
+    Run the guardrail evaluation suite.
+    When isolated=True (default), runs against a temporary ChromaDB loaded with
+    data/sample_chunks.json so local PubMed collections do not interfere.
+    """
+    if isolated:
+        with _isolated_sample_db():
+            return _run_cases(top_k=top_k, delay=delay)
+    return _run_cases(top_k=top_k, delay=delay)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Evaluate generator/explainer.py guardrails.")
-    parser.add_argument("--top-k", type=int, default=5, help="Top-k chunks for retrieval cases.")
+    parser = argparse.ArgumentParser(
+        description="Evaluate generator/explainer.py guardrails."
+    )
+    parser.add_argument(
+        "--top-k", type=int, default=5, help="Top-k chunks for retrieval cases."
+    )
     parser.add_argument(
         "--delay",
         type=float,
         default=1.0,
         help="Seconds to pause after each LLM call (helps avoid provider rate limits).",
+    )
+    parser.add_argument(
+        "--use-live-db",
+        action="store_true",
+        help="Run retrieval cases against the active CHROMA_PERSIST_DIR instead of an isolated sample DB.",
     )
     parser.add_argument(
         "--out",
@@ -264,7 +332,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    summary = run_suite(top_k=args.top_k, delay=args.delay)
+    summary = run_suite(
+        top_k=args.top_k,
+        delay=args.delay,
+        isolated=not args.use_live_db,
+    )
 
     if args.out:
         args.out.write_text(json.dumps(summary, indent=2), encoding="utf-8")

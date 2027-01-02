@@ -1,9 +1,9 @@
-
+import math
 import os
 import time
-import requests
-
 from pathlib import Path
+
+import requests
 from dotenv import load_dotenv
 
 
@@ -13,11 +13,7 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-load_dotenv(BASE_DIR / ".env")
-
-BASE_URL = os.getenv("BASE_URL")
-API_KEY = os.getenv("API_KEY")
-MODEL = os.getenv("MODEL")
+load_dotenv(BASE_DIR / ".env", encoding="utf-8-sig")
 
 
 # --------------------------------------------------
@@ -25,6 +21,8 @@ MODEL = os.getenv("MODEL")
 # --------------------------------------------------
 
 MAX_RETRIES = 5
+MIN_RETRY_DELAY = 0.0
+MAX_RETRY_DELAY = 60.0
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
@@ -40,24 +38,48 @@ QUERY_INSTRUCTION = (
 
 
 # --------------------------------------------------
-# 4. GET API CONFIGURATION
+# 4. GET API CONFIGURATION & RETRY HELPER
 # --------------------------------------------------
 
 def get_api_configuration():
+    """Read embedding API configuration dynamically from environment variables."""
+    base_url = (os.getenv("BASE_URL") or "").strip()
+    api_key = (os.getenv("API_KEY") or "").strip()
+    model = (os.getenv("MODEL") or "").strip()
 
-    if not BASE_URL or not API_KEY or not MODEL:
+    if not base_url or not api_key or not model:
         raise ValueError(
             "Missing API configuration in .env file."
         )
 
-    url = f"{BASE_URL.rstrip('/')}/embeddings"
+    url = f"{base_url.rstrip('/')}/embeddings"
 
     headers = {
-        "Authorization": f"Bearer {API_KEY}",
-        "Content-Type": "application/json"
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
     }
 
-    return url, headers
+    return url, headers, model
+
+
+def parse_retry_after(retry_after, attempt: int) -> float:
+    """
+    Parse and bound a Retry-After header value into [0.0, 60.0],
+    falling back to exponential backoff when missing, invalid, or non-finite.
+    """
+    fallback = float(min(2 ** (attempt - 1), 30))
+    if retry_after is None:
+        return fallback
+
+    try:
+        parsed = float(str(retry_after).strip())
+    except (TypeError, ValueError):
+        return fallback
+
+    if not math.isfinite(parsed):
+        return fallback
+
+    return max(MIN_RETRY_DELAY, min(parsed, MAX_RETRY_DELAY))
 
 
 # --------------------------------------------------
@@ -78,11 +100,11 @@ def embed_texts(texts):
                 "All input texts must be non-empty strings."
             )
 
-    url, headers = get_api_configuration()
+    url, headers, model = get_api_configuration()
 
     payload = {
-        "model": MODEL,
-        "input": texts
+        "model": model,
+        "input": texts,
     }
 
     response = None
@@ -98,7 +120,7 @@ def embed_texts(texts):
                 url,
                 headers=headers,
                 json=payload,
-                timeout=120
+                timeout=120,
             )
         except (requests.ConnectionError, requests.Timeout):
             if attempt == MAX_RETRIES:
@@ -111,12 +133,10 @@ def embed_texts(texts):
             if attempt == MAX_RETRIES:
                 response.raise_for_status()
 
-            retry_after = response.headers.get("Retry-After")
-
-            try:
-                delay = float(retry_after)
-            except (TypeError, ValueError):
-                delay = min(2 ** (attempt - 1), 30)
+            delay = parse_retry_after(
+                response.headers.get("Retry-After"),
+                attempt=attempt,
+            )
 
             print(
                 f"API error {response.status_code}. "
@@ -135,7 +155,7 @@ def embed_texts(texts):
 
     data = sorted(
         data,
-        key=lambda item: item["index"]
+        key=lambda item: item["index"],
     )
 
     embeddings = [
@@ -191,7 +211,7 @@ def main():
 
     sample_texts = [
         "Diabetes is a chronic disease.",
-        "Insulin helps regulate blood glucose."
+        "Insulin helps regulate blood glucose.",
     ]
 
     print("Testing Qwen3 Batch Embedding API...")

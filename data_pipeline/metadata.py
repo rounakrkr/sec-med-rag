@@ -1,4 +1,3 @@
-
 import json
 import re
 from pathlib import Path
@@ -10,30 +9,64 @@ INPUT_FILE = BASE_DIR / "data" / "processed" / "chunks.json"
 OUTPUT_FILE = BASE_DIR / "data" / "processed" / "metadata_chunks.json"
 
 
-# Basic medical keyword dictionary
+# Curated biomedical & clinical concept vocabulary
 MEDICAL_KEYWORDS = [
-    "diabetes", "glucose", "insulin", "cancer",
-    "tumor", "therapy", "treatment", "disease",
-    "patient", "clinical", "diagnosis", "surgery",
-    "blood", "cardiovascular", "infection", "drug",
-    "medication", "mortality", "risk", "health",
-    "obesity", "inflammation", "prevention"
+    "type 2 diabetes",
+    "type 1 diabetes",
+    "insulin resistance",
+    "physical activity",
+    "blood glucose",
+    "cardiovascular disease",
+    "metabolic syndrome",
+    "diabetes",
+    "glucose",
+    "glycemic",
+    "hba1c",
+    "insulin",
+    "metformin",
+    "cancer",
+    "tumor",
+    "therapy",
+    "treatment",
+    "disease",
+    "patient",
+    "clinical",
+    "diagnosis",
+    "surgery",
+    "blood",
+    "cardiovascular",
+    "hypertension",
+    "cholesterol",
+    "stroke",
+    "infection",
+    "drug",
+    "medication",
+    "mortality",
+    "risk",
+    "health",
+    "obesity",
+    "inflammation",
+    "prevention",
+    "sleep",
+    "exercise",
+    "diet",
+    "metabolism",
+    "metabolic",
+    "neuropathy",
+    "nephropathy",
+    "retinopathy",
 ]
 
 
 def extract_keywords(text):
     """
-    Extract medical keywords found in the chunk.
+    Extract medical keywords and multi-word clinical phrases found in the chunk.
     """
-
-    text_lower = text.lower()
-
+    text_lower = str(text).lower()
     found_keywords = []
 
     for keyword in MEDICAL_KEYWORDS:
-
-        pattern = r'\b' + re.escape(keyword) + r'\b'
-
+        pattern = r"\b" + re.escape(keyword) + r"\b"
         if re.search(pattern, text_lower):
             found_keywords.append(keyword)
 
@@ -44,11 +77,9 @@ def add_metadata(chunks):
     """
     Attach metadata to every chunk.
     """
-
     enriched_chunks = []
 
     for chunk in chunks:
-
         year_value = chunk.get("year")
 
         if isinstance(year_value, str) and year_value.isdigit():
@@ -58,12 +89,12 @@ def add_metadata(chunks):
             "title": chunk.get("title", ""),
             "year": year_value,
             "section": "Abstract",
-            "keywords": extract_keywords(chunk["text"])
+            "keywords": extract_keywords(chunk["text"]),
         }
 
         enriched_chunk = {
             **chunk,
-            "metadata": metadata
+            "metadata": metadata,
         }
 
         enriched_chunks.append(enriched_chunk)
@@ -72,7 +103,6 @@ def add_metadata(chunks):
 
 
 def main():
-
     with open(INPUT_FILE, "r", encoding="utf-8") as file:
         chunks = json.load(file)
 
@@ -87,7 +117,7 @@ def main():
             enriched_chunks,
             file,
             indent=4,
-            ensure_ascii=False
+            ensure_ascii=False,
         )
 
     print("\nMetadata extraction completed!")
@@ -96,12 +126,8 @@ def main():
 
     if enriched_chunks:
         print("\nSample metadata:")
-        print(json.dumps(
-            enriched_chunks[0]["metadata"],
-            indent=4
-        ))
+        print(json.dumps(enriched_chunks[0]["metadata"], indent=4))
 
 
 if __name__ == "__main__":
     main()
-

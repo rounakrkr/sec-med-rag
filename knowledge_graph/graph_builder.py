@@ -1,12 +1,16 @@
-import json
 import hashlib
-from pathlib import Path
+import json
+import sys
 from itertools import combinations
-
-from knowledge_graph.graph_store import GraphStore
-
+from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from knowledge_graph.graph_store import GraphStore  # noqa: E402
+
+
 INPUT_FILE = BASE_DIR / "data" / "processed" / "metadata_chunks.json"
 
 
@@ -65,7 +69,7 @@ def build_knowledge_graph(chunks, graph_store):
                 "name": keyword,
                 "entity_type": "medical_concept",
                 "source_pmids": [],
-                "source_chunk_ids": []
+                "source_chunk_ids": [],
             })
 
             if pmid and pmid not in entity["source_pmids"]:
@@ -73,12 +77,15 @@ def build_knowledge_graph(chunks, graph_store):
             if chunk_id and chunk_id not in entity["source_chunk_ids"]:
                 entity["source_chunk_ids"].append(chunk_id)
 
-        # Co-occurrence means two keywords appeared in the same chunk.
-        # It does not imply a causal or clinical relationship.
-        for source, target in combinations(sorted(set(entity_ids)), 2):
+        # Order co-occurrence pairs deterministically by normalized concept name.
+        unique_entity_ids = sorted(
+            set(entity_ids),
+            key=lambda eid: entities[eid]["name"],
+        )
+        for source, target in combinations(unique_entity_ids, 2):
             relationship = relationships.setdefault((source, target), {
                 "source_pmids": [],
-                "source_chunk_ids": []
+                "source_chunk_ids": [],
             })
             if pmid and pmid not in relationship["source_pmids"]:
                 relationship["source_pmids"].append(pmid)
@@ -93,7 +100,7 @@ def build_knowledge_graph(chunks, graph_store):
             source,
             target,
             "co_occurs_with",
-            **attributes
+            **attributes,
         )
 
     graph_store.save()
